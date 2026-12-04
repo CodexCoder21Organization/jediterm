@@ -170,6 +170,10 @@ public class LongControlSequenceTest {
       while (emulator.hasNext()) emulator.next();
       assertTrue(description + " must render text immediately after the final character",
         session.getTerminalTextBuffer().getScreenLines().trim().endsWith("tail"));
+      if (parameters.length() + 1 > 4096) {
+        assertEquals(description + " must discard the whole oversized control", "headtail",
+          session.getTerminalTextBuffer().getScreenLines().trim());
+      }
       session.process("\u001b[2J\u001b[Htail\u001b[2DOK");
       assertEquals(description, "taOK", session.getTerminalTextBuffer().getScreenLines().trim());
     }
