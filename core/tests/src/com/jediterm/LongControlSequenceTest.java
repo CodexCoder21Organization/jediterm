@@ -3,6 +3,7 @@ package com.jediterm;
 import com.jediterm.util.TestSession;
 import com.jediterm.terminal.ArrayTerminalDataStream;
 import com.jediterm.terminal.TerminalColor;
+import com.jediterm.terminal.TerminalDataStream;
 import com.jediterm.terminal.emulator.JediEmulator;
 import java.io.IOException;
 import java.io.Reader;
@@ -137,7 +138,40 @@ public class LongControlSequenceTest {
   private static void check(String parameters, String description, StringBuilder failures) throws Exception {
     TestSession session = new TestSession(80, 24);
     try {
-      session.process("head\u001b[" + parameters + "m\u001b[2J\u001b[Htail\u001b[2DOK");
+      String prefix = "head\u001b[" + parameters.substring(0, parameters.length() / 2);
+      String suffix = parameters.substring(parameters.length() / 2) + "mtail";
+      TerminalDataStream stream = new TerminalDataStream() {
+        private ArrayTerminalDataStream current = new ArrayTerminalDataStream(prefix.toCharArray());
+        private boolean secondRead;
+
+        @Override
+        public char getChar() throws IOException {
+          if (current.isEmpty() && !secondRead) {
+            current = new ArrayTerminalDataStream(suffix.toCharArray());
+            secondRead = true;
+          }
+          return current.getChar();
+        }
+
+        @Override
+        public void pushChar(char value) throws IOException { current.pushChar(value); }
+
+        @Override
+        public void pushBackBuffer(char[] data, int length) throws IOException { current.pushBackBuffer(data, length); }
+
+        @Override
+        public String readNonControlCharacters(int maxChars) throws IOException {
+          return current.readNonControlCharacters(maxChars);
+        }
+
+        @Override
+        public boolean isEmpty() { return secondRead && current.isEmpty(); }
+      };
+      JediEmulator emulator = new JediEmulator(stream, session.getTerminal());
+      while (emulator.hasNext()) emulator.next();
+      assertTrue(description + " must render text immediately after the final character",
+        session.getTerminalTextBuffer().getScreenLines().trim().endsWith("tail"));
+      session.process("\u001b[2J\u001b[Htail\u001b[2DOK");
       assertEquals(description, "taOK", session.getTerminalTextBuffer().getScreenLines().trim());
     }
     catch (RuntimeException | AssertionError failure) {
