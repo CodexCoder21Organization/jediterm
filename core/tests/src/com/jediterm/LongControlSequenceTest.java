@@ -76,6 +76,11 @@ public class LongControlSequenceTest {
   public static void main(String[] args) throws Exception {
     if (args.length != 1) throw new IllegalArgumentException("Expected stream or overflow scenario");
     if (args[0].equals("overflow")) {
+      TestSession boundary = new TestSession(80, 24);
+      boundary.process("\u001b[31m\u001b[32;2147483647mmax");
+      assertEquals("The largest signed integer must still allow the preceding valid argument",
+        TerminalColor.index(2), boundary.getCurrentStyle().getForeground());
+      assertEquals("max", boundary.getTerminalTextBuffer().getScreenLines().trim());
       for (String number : new String[]{"2147483648", "4294967295", "999999999999999999999999"}) {
         StringBuilder parameters = new StringBuilder(":");
         for (int i = 0; i < number.length(); i++) parameters.append(number.charAt(i));
