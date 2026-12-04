@@ -1,0 +1,148 @@
+package com.jediterm;
+
+import com.jediterm.util.TestSession;
+import com.jediterm.terminal.ArrayTerminalDataStream;
+import com.jediterm.terminal.TerminalColor;
+import com.jediterm.terminal.emulator.JediEmulator;
+import java.io.IOException;
+import java.io.Reader;
+import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
+import org.junit.Test;
+
+import static org.junit.Assert.*;
+
+public class LongControlSequenceTest {
+  @Test
+  public void longParameterListsLeaveFollowingTextAndControlsReadable() throws Exception {
+    StringBuilder failures = new StringBuilder();
+    for (int count : new int[]{1023, 1024, 1025, 1200, 16384}) {
+      StringBuilder parameters = new StringBuilder();
+      for (int i = 0; i < count; i++) parameters.append(':');
+      check(parameters.toString(), "colons=" + count, failures);
+    }
+    for (char flag : new char[]{'!', '?', '>'}) {
+      StringBuilder parameters = new StringBuilder().append(flag);
+      for (int i = 0; i < 300; i++) parameters.append("12345;:");
+      check(parameters.toString(), "mixed flag=" + flag, failures);
+    }
+    assertEquals("Every parameter shape must parse without an exception and render later output", "", failures.toString());
+  }
+
+  @Test
+  public void controlsAtTheStorageLimitAreCompleteAndLargerControlsAreIgnored() throws Exception {
+    for (int size : new int[]{4095, 4096, 4097, 16384}) {
+      TestSession session = new TestSession(80, 24);
+      session.process("\u001b[31m");
+      StringBuilder parameters = new StringBuilder();
+      for (int i = 0; i < size - 3; i++) parameters.append('0');
+      parameters.append("32m");
+      session.process("\u001b[" + parameters + "tail");
+      assertEquals("The whole control, including its final character, must fit: size=" + size,
+        TerminalColor.index(size <= 4096 ? 2 : 1), session.getCurrentStyle().getForeground());
+      assertEquals("tail", session.getTerminalTextBuffer().getScreenLines().trim());
+    }
+  }
+
+  @Test
+  public void veryLargeStreamedParametersUseBoundedMemory() throws Exception {
+    checkChild("stream");
+  }
+
+  @Test
+  public void overflowingNumbersDoNotReplayTheControlForever() throws Exception {
+    checkChild("overflow");
+  }
+
+  private static void checkChild(String scenario) throws Exception {
+    String classpath = System.getProperty("jediterm.test.runtimeClasspath", System.getProperty("java.class.path"));
+    Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+      "-Xmx32m", "-cp", classpath, LongControlSequenceTest.class.getName(), scenario)
+      .redirectErrorStream(true).start();
+    try {
+      assertTrue("Controls must finish: " + scenario, child.waitFor(20, TimeUnit.SECONDS));
+      String output = new String(child.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      assertEquals("The constrained child must render later text: " + scenario + ": " + output, 0, child.exitValue());
+    }
+    finally {
+      child.destroyForcibly();
+      assertTrue("The child must stop", child.waitFor(5, TimeUnit.SECONDS));
+      child.getInputStream().close();
+      child.getErrorStream().close();
+      child.getOutputStream().close();
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    if (args.length != 1) throw new IllegalArgumentException("Expected stream or overflow scenario");
+    if (args[0].equals("overflow")) {
+      for (String number : new String[]{"2147483648", "4294967295", "999999999999999999999999"}) {
+        StringBuilder parameters = new StringBuilder(":");
+        for (int i = 0; i < number.length(); i++) parameters.append(number.charAt(i));
+        TestSession session = new TestSession(80, 24);
+        session.process("\u001b[31m");
+        session.process("\u001b[32;" + parameters + "m\u001b[2J\u001b[Htail\u001b[2DOK");
+        assertEquals("An invalid number must ignore the whole control", TerminalColor.index(1),
+          session.getCurrentStyle().getForeground());
+        assertEquals("number=" + number, "taOK", session.getTerminalTextBuffer().getScreenLines().trim());
+      }
+      return;
+    }
+    for (String pattern : new String[]{":", "0", "1;", "1;:"}) {
+      TestSession session = new TestSession(80, 24);
+      Reader reader = new Reader() {
+        private final String prefix = "\u001b[";
+        private final String suffix = "m\u001b[2J\u001b[Htail\u001b[2DOK";
+        private final int count = 16 * 1024 * 1024;
+        private int position;
+
+        @Override
+        public int read(char[] target, int offset, int length) {
+          int written = 0;
+          while (written < length && position < prefix.length() + count + suffix.length()) {
+            int parameterIndex = position - prefix.length();
+            target[offset + written++] = position < prefix.length() ? prefix.charAt(position)
+              : parameterIndex < count ? pattern.charAt(parameterIndex % pattern.length())
+              : suffix.charAt(parameterIndex - count);
+            position++;
+          }
+          return written == 0 ? -1 : written;
+        }
+
+        @Override
+        public void close() { }
+      };
+      try (Reader source = reader) {
+        ArrayTerminalDataStream stream = new ArrayTerminalDataStream(new char[256], 0, 0) {
+          @Override
+          public char getChar() throws IOException {
+            if (myLength == 0) {
+              myOffset = 0;
+              myLength = source.read(myBuf, 0, myBuf.length);
+              if (myLength < 0) {
+                myLength = 0;
+                throw new EOF();
+              }
+            }
+            return super.getChar();
+          }
+        };
+        JediEmulator emulator = new JediEmulator(stream, session.getTerminal());
+        while (emulator.hasNext()) emulator.next();
+      }
+      assertEquals("pattern=" + pattern, "taOK", session.getTerminalTextBuffer().getScreenLines().trim());
+    }
+  }
+
+  private static void check(String parameters, String description, StringBuilder failures) throws Exception {
+    TestSession session = new TestSession(80, 24);
+    try {
+      session.process("head\u001b[" + parameters + "m\u001b[2J\u001b[Htail\u001b[2DOK");
+      assertEquals(description, "taOK", session.getTerminalTextBuffer().getScreenLines().trim());
+    }
+    catch (RuntimeException | AssertionError failure) {
+      failures.append(description).append(": ").append(failure).append('\n');
+      failure.printStackTrace();
+    }
+  }
+}
