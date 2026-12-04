@@ -46,6 +46,31 @@ public class LongControlSequenceTest {
   }
 
   @Test
+  public void longParameterListsEndAtEveryFinalCharacter() throws Exception {
+    String parameters = ":".repeat(8192);
+    for (char finalCharacter = 0x40; finalCharacter <= 0x7E; finalCharacter++) {
+      TestSession session = new TestSession(80, 24);
+      session.process("\u001b[31mhead\u001b[" + parameters + finalCharacter + "tail");
+      assertEquals("final=" + finalCharacter, "headtail", session.getTerminalTextBuffer().getScreenLines().trim());
+      assertEquals("The unsupported control must leave the style unchanged", TerminalColor.index(1),
+        session.getCurrentStyle().getForeground());
+      session.process("\u001b[2J\u001b[Htail\u001b[2DOK");
+      assertEquals("final=" + finalCharacter, "taOK", session.getTerminalTextBuffer().getScreenLines().trim());
+    }
+  }
+
+  @Test
+  public void unsupportedNumbersWithoutReorderingLeaveFollowingTextReadable() throws Exception {
+    for (String number : new String[]{"2147483648", "4294967295", "999999999999999999999999"}) {
+      TestSession session = new TestSession(80, 24);
+      session.process("\u001b[31m\u001b[32;" + number + "mtail");
+      assertEquals("The unsupported control must leave the style unchanged", TerminalColor.index(1),
+        session.getCurrentStyle().getForeground());
+      assertEquals("tail", session.getTerminalTextBuffer().getScreenLines().trim());
+    }
+  }
+
+  @Test
   public void veryLargeStreamedParametersUseBoundedMemory() throws Exception {
     checkChild("stream");
   }
