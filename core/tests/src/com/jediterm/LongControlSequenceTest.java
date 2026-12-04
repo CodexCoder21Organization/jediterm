@@ -17,7 +17,7 @@ public class LongControlSequenceTest {
   @Test
   public void longParameterListsLeaveFollowingTextAndControlsReadable() throws Exception {
     StringBuilder failures = new StringBuilder();
-    for (int count : new int[]{1023, 1024, 1025, 1200, 16384}) {
+    for (int count : new int[]{1023, 1024, 1025, 1200, 4094, 4095, 4096, 16384}) {
       StringBuilder parameters = new StringBuilder();
       for (int i = 0; i < count; i++) parameters.append(':');
       check(parameters.toString(), "colons=" + count, failures);
@@ -59,11 +59,10 @@ public class LongControlSequenceTest {
     String classpath = System.getProperty("jediterm.test.runtimeClasspath", System.getProperty("java.class.path"));
     Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
       "-Xmx32m", "-cp", classpath, LongControlSequenceTest.class.getName(), scenario)
-      .redirectErrorStream(true).start();
+      .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.INHERIT).start();
     try {
       assertTrue("Controls must finish: " + scenario, child.waitFor(20, TimeUnit.SECONDS));
-      String output = new String(child.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-      assertEquals("The constrained child must render later text: " + scenario + ": " + output, 0, child.exitValue());
+      assertEquals("The constrained child must render later text: " + scenario, 0, child.exitValue());
     }
     finally {
       child.destroyForcibly();
