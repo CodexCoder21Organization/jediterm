@@ -33,15 +33,27 @@ public class LongControlSequenceTest {
   @Test
   public void controlsAtTheStorageLimitAreCompleteAndLargerControlsAreIgnored() throws Exception {
     for (int size : new int[]{4095, 4096, 4097, 16384}) {
-      TestSession session = new TestSession(80, 24);
+      // Wide enough that the colons replayed as text stay on screen.
+      TestSession session = new TestSession(200, 30);
       session.process("\u001b[31m");
-      StringBuilder parameters = new StringBuilder();
-      for (int i = 0; i < size - 3; i++) parameters.append('0');
-      parameters.append("32m");
-      session.process("\u001b[" + parameters + "tail");
+      // Colons, then "32" and the final character: size characters after ESC [, every one of them stored.
+      String colons = ":".repeat(size - 3);
+      session.process("\u001b[" + colons + "32mtail");
       assertEquals("The whole control, including its final character, must fit: size=" + size,
         TerminalColor.index(size <= 4096 ? 2 : 1), session.getCurrentStyle().getForeground());
-      assertEquals("tail", session.getTerminalTextBuffer().getScreenLines().trim());
+      String screen = session.getTerminalTextBuffer().getScreenLines().replace("\n", "").trim();
+      assertEquals("size=" + size, size <= 4096 ? colons + "tail" : "tail", screen);
+    }
+  }
+
+  @Test
+  public void leadingZerosOfALongParameterAreNotStored() throws Exception {
+    for (int zeros : new int[]{4096, 128 * 1024}) {
+      TestSession session = new TestSession(80, 24);
+      session.process("\u001b[31m\u001b[" + "0".repeat(zeros) + "32m\u001b[" + "0".repeat(zeros) + "5Gready");
+      assertEquals("Leading zeros must not use the storage: zeros=" + zeros, TerminalColor.index(2),
+        session.getCurrentStyle().getForeground());
+      assertEquals("zeros=" + zeros, "    ready", session.getTerminalTextBuffer().getScreenLines().stripTrailing());
     }
   }
 
