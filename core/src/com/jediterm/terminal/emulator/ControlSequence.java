@@ -14,8 +14,11 @@ public class ControlSequence {
    * and including its final character, that are collected. Leading zeros of a parameter do not change its value and
    * are not counted. A sequence with a longer parameter list is still read up to its final character, so the text
    * after it renders, but it is not applied.
+   * <p>
+   * The limit only bounds the memory one sequence can hold (a few hundred kilobytes at most); it is large enough that
+   * every control of up to 128 Ki characters, which embedders such as AiCliPtyEmbedded admit, still applies.
    */
-  static final int MAX_SEQUENCE_LENGTH = 4096;
+  static final int MAX_SEQUENCE_LENGTH = 128 * 1024;
 
   private int myArgc;
 

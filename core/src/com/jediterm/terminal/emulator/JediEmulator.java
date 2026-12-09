@@ -549,6 +549,10 @@ public class JediEmulator extends DataStreamIteratingEmulator {
     }
   }
 
+  /** The largest size a program running in the terminal may request with {@code CSI 8 ; height ; width t}. */
+  private static final int MAX_REMOTE_RESIZE_COLUMNS = 1000;
+  private static final int MAX_REMOTE_RESIZE_ROWS = 1000;
+
   private boolean windowManipulation(ControlSequence args) {
     // CSI Ps ; Ps ; Ps t
     // https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h4-Functions-using-CSI-_-ordered-by-the-final-character-lparen-s-rparen:CSI-Ps;Ps;Ps-t.1EB0
@@ -571,6 +575,13 @@ public class JediEmulator extends DataStreamIteratingEmulator {
         }
         if (height == 0) {
           height = myTerminal.getTerminalHeight();
+        }
+        if (width > MAX_REMOTE_RESIZE_COLUMNS || height > MAX_REMOTE_RESIZE_ROWS) {
+          // The terminal model grows in proportion to its size, so a few characters of output must not be able to
+          // request a size limited only by the int range. xterm disables window operations by default.
+          unsupported("Resize request ignored because " + width + " columns x " + height + " rows exceeds the maximum of " +
+                      MAX_REMOTE_RESIZE_COLUMNS + " columns x " + MAX_REMOTE_RESIZE_ROWS + " rows (" + args.getDebugInfo() + ")");
+          return true;
         }
         myTerminal.resize(new TermSize(width, height), RequestOrigin.Remote);
         return true;
