@@ -17,7 +17,7 @@ public class LongControlSequenceTest {
   @Test
   public void longParameterListsLeaveFollowingTextAndControlsReadable() throws Exception {
     StringBuilder failures = new StringBuilder();
-    for (int count : new int[]{1023, 1024, 1025, 1200, 4094, 4095, 4096, 16384}) {
+    for (int count : new int[]{1023, 1024, 1025, 1200, 4094, 4095, 4096, 16384, 131071, 131072, 262144}) {
       StringBuilder parameters = new StringBuilder();
       for (int i = 0; i < count; i++) parameters.append(':');
       check(parameters.toString(), "colons=" + count, failures);
@@ -32,17 +32,16 @@ public class LongControlSequenceTest {
 
   @Test
   public void controlsAtTheStorageLimitAreCompleteAndLargerControlsAreIgnored() throws Exception {
-    for (int size : new int[]{4095, 4096, 4097, 16384}) {
-      // Wide enough that the colons replayed as text stay on screen.
-      TestSession session = new TestSession(200, 30);
+    for (int size : new int[]{131071, 131072, 131073, 262144}) {
+      TestSession session = new TestSession(80, 24);
       session.process("\u001b[31m");
-      // Colons, then "32" and the final character: size characters after ESC [, every one of them stored.
-      String colons = ":".repeat(size - 3);
-      session.process("\u001b[" + colons + "32mtail");
+      // Separators, then "32" and the final character: size characters after ESC [, every one of them stored.
+      // Separators are not replayed as text, so the screen shows only the following text.
+      String separators = ";".repeat(size - 3);
+      session.process("\u001b[" + separators + "32mtail");
       assertEquals("The whole control, including its final character, must fit: size=" + size,
-        TerminalColor.index(size <= 4096 ? 2 : 1), session.getCurrentStyle().getForeground());
-      String screen = session.getTerminalTextBuffer().getScreenLines().replace("\n", "").trim();
-      assertEquals("size=" + size, size <= 4096 ? colons + "tail" : "tail", screen);
+        TerminalColor.index(size <= 131072 ? 2 : 1), session.getCurrentStyle().getForeground());
+      assertEquals("size=" + size, "tail", session.getTerminalTextBuffer().getScreenLines().trim());
     }
   }
 
@@ -59,7 +58,7 @@ public class LongControlSequenceTest {
 
   @Test
   public void longParameterListsEndAtEveryFinalCharacter() throws Exception {
-    String parameters = ":".repeat(8192);
+    String parameters = ":".repeat(131072);
     for (char finalCharacter = 0x40; finalCharacter <= 0x7E; finalCharacter++) {
       TestSession session = new TestSession(80, 24);
       session.process("\u001b[31mhead\u001b[" + parameters + finalCharacter + "tail");
@@ -80,6 +79,49 @@ public class LongControlSequenceTest {
         session.getCurrentStyle().getForeground());
       assertEquals("tail", session.getTerminalTextBuffer().getScreenLines().trim());
     }
+  }
+
+  @Test
+  public void numericParameterListsUpToTheStorageAreApplied() throws Exception {
+    // 4,100 characters: set red, set bold 2,046 times, then set green. The final green must apply.
+    TestSession counted = new TestSession(80, 24);
+    counted.process("\u001b[31;" + "1;".repeat(2046) + "32mready");
+    assertEquals("A 4,100-character SGR must apply its final green foreground", TerminalColor.index(2),
+      counted.getCurrentStyle().getForeground());
+    assertEquals("ready", counted.getTerminalTextBuffer().getScreenLines().trim());
+    // "31;" + "1;" * k + "32m" stores 2k + 6 characters after ESC [.
+    for (int k : new int[]{65532, 65533, 65534}) {
+      int stored = 2 * k + 6;
+      TestSession session = new TestSession(80, 24);
+      session.process("\u001b[33m\u001b[31;" + "1;".repeat(k) + "32mready");
+      assertEquals("stored=" + stored, TerminalColor.index(stored <= 131072 ? 2 : 3),
+        session.getCurrentStyle().getForeground());
+      assertEquals("stored=" + stored, "ready", session.getTerminalTextBuffer().getScreenLines().trim());
+    }
+  }
+
+  @Test
+  public void remoteResizesAreLimitedToTheMaximumTerminalSize() throws Exception {
+    TestSession inRange = new TestSession(80, 24);
+    inRange.process("\u001b[8;30;100tX");
+    assertEquals(100, inRange.getTerminal().getTerminalWidth());
+    assertEquals(30, inRange.getTerminal().getTerminalHeight());
+    TestSession maximum = new TestSession(80, 24);
+    maximum.process("\u001b[8;1000;1000t");
+    assertEquals(1000, maximum.getTerminal().getTerminalWidth());
+    assertEquals(1000, maximum.getTerminal().getTerminalHeight());
+    for (String size : new String[]{"24;1001", "1001;80"}) {
+      TestSession session = new TestSession(80, 24);
+      session.process("\u001b[8;" + size + "tX");
+      assertEquals("size=" + size, 80, session.getTerminal().getTerminalWidth());
+      assertEquals("size=" + size, 24, session.getTerminal().getTerminalHeight());
+      assertEquals("size=" + size, "X", session.getTerminalTextBuffer().getScreenLines().trim());
+    }
+  }
+
+  @Test
+  public void aHugeRemoteResizeUsesBoundedMemory() throws Exception {
+    checkChild("resize");
   }
 
   @Test
@@ -111,7 +153,16 @@ public class LongControlSequenceTest {
   }
 
   public static void main(String[] args) throws Exception {
-    if (args.length != 1) throw new IllegalArgumentException("Expected stream or overflow scenario");
+    if (args.length != 1) throw new IllegalArgumentException("Expected stream, overflow or resize scenario");
+    if (args[0].equals("resize")) {
+      TestSession session = new TestSession(80, 24);
+      session.process("\u001b[8;4;1000000000tX");
+      assertEquals("A one-billion-column request must leave the width unchanged", 80,
+        session.getTerminal().getTerminalWidth());
+      assertEquals(24, session.getTerminal().getTerminalHeight());
+      assertEquals("X", session.getTerminalTextBuffer().getScreenLines().trim());
+      return;
+    }
     if (args[0].equals("overflow")) {
       TestSession boundary = new TestSession(80, 24);
       boundary.process("\u001b[31m\u001b[32;2147483647mmax");
@@ -212,7 +263,7 @@ public class LongControlSequenceTest {
       while (emulator.hasNext()) emulator.next();
       assertTrue(description + " must render text immediately after the final character",
         session.getTerminalTextBuffer().getScreenLines().trim().endsWith("tail"));
-      if (parameters.length() + 1 > 4096) {
+      if (parameters.length() + 1 > 131072) {
         assertEquals(description + " must discard the whole oversized control", "headtail",
           session.getTerminalTextBuffer().getScreenLines().trim());
       }
