@@ -135,7 +135,12 @@ public class JediEmulator extends DataStreamIteratingEmulator {
         if (LOG.isDebugEnabled()) {
           LOG.debug("Control Sequence (" + args.getDebugInfo() + ")");
         }
-        if (!args.pushBackReordered(myDataStream)) {
+        if (args.isUnsupported()) {
+          unsupported("Control Sequence ignored because its parameter list is longer than " +
+                      ControlSequence.MAX_SEQUENCE_LENGTH + " characters or a parameter is larger than " +
+                      Integer.MAX_VALUE + " (" + args.getDebugInfo() + ")");
+        }
+        else if (!args.pushBackReordered(myDataStream)) {
           boolean result = processControlSequence(args);
           if (!result) {
             LOG.warn("Unhandled Control Sequence (" + args.getDebugInfo() + ")");
