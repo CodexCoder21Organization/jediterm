@@ -10,9 +10,10 @@ import java.util.ArrayList;
 
 public class ControlSequence {
   /**
-   * The longest control sequence, counted from the character after {@code ESC [} up to and including its final
-   * character, whose parameters are collected. A longer sequence is still read up to its final character, so the
-   * text after it renders, but it is not applied.
+   * The storage for one control sequence: the most characters, counted from the character after {@code ESC [} up to
+   * and including its final character, that are collected. Leading zeros of a parameter do not change its value and
+   * are not counted. A sequence with a longer parameter list is still read up to its final character, so the text
+   * after it renders, but it is not applied.
    */
   static final int MAX_SEQUENCE_LENGTH = 4096;
 
@@ -28,7 +29,7 @@ public class ControlSequence {
   private boolean myStartsWithQuestionMark = false; // true when CSI ?
   private boolean myStartsWithMoreMark = false; // true when CSI >
 
-  // true when the sequence is longer than MAX_SEQUENCE_LENGTH or a parameter does not fit into an int
+  // true when the parameter list is longer than MAX_SEQUENCE_LENGTH or a parameter does not fit into an int
   private boolean myUnsupported = false;
 
   private final StringBuilder mySequenceString = new StringBuilder();
@@ -47,11 +48,15 @@ public class ControlSequence {
     int digit = 0;
     int seenDigit = 0;
     int pos = -1;
+    int stored = 0;
 
     while (true) {
       final char b = channel.getChar();
       pos++;
-      if (pos >= MAX_SEQUENCE_LENGTH) {
+      if (b != '0' || myArgv[myArgc] != 0) {
+        stored++;
+      }
+      if (stored > MAX_SEQUENCE_LENGTH) {
         // The parameter list is longer than the storage for a control sequence: stop collecting it and consume
         // the rest of the sequence, so that it is ignored as a whole and the text after its final character renders.
         myUnsupported = true;
@@ -63,7 +68,9 @@ public class ControlSequence {
         }
         break;
       }
-      mySequenceString.append(b);
+      if (mySequenceString.length() < MAX_SEQUENCE_LENGTH) {
+        mySequenceString.append(b); // kept for diagnostics only
+      }
       if (b == '!' && pos == 0) {
         myStartsWithExclamationMark = true;
       }
@@ -126,8 +133,9 @@ public class ControlSequence {
   }
 
   /**
-   * @return true when the sequence cannot be applied: its parameter list is longer than {@link #MAX_SEQUENCE_LENGTH}
-   * or one of its parameters does not fit into an int. Such a sequence has been read up to its final character.
+   * @return true when the sequence cannot be applied: its parameter list is longer than the storage for a control
+   * sequence ({@link #MAX_SEQUENCE_LENGTH} characters, not counting leading zeros) or one of its parameters does
+   * not fit into an int. Such a sequence has been read up to its final character.
    */
   public boolean isUnsupported() {
     return myUnsupported;
@@ -142,9 +150,9 @@ public class ControlSequence {
 
   public boolean pushBackReordered(final TerminalDataStream channel) throws IOException {
     if (myUnhandledChars == null || myUnsupported) return false;
-    // At most MAX_SEQUENCE_LENGTH characters were collected and every parameter fits into an int, so the reordered
-    // sequence is no longer than the collected one plus the ESC [ prefix.
-    final StringBuilder sb = new StringBuilder(mySequenceString.length() + 2);
+    // Leading zeros are not replayed and every parameter fits into an int, so the reordered sequence is at most
+    // MAX_SEQUENCE_LENGTH characters plus the ESC [ prefix.
+    final StringBuilder sb = new StringBuilder();
     for (final char b : myUnhandledChars) {
       sb.append(b);
     }
