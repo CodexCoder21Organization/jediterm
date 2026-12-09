@@ -40,6 +40,7 @@ tasks {
     compilerOptions.jvmTarget = jvmTarget
   }
   test {
+    systemProperty("jediterm.test.runtimeClasspath", sourceSets["test"].runtimeClasspath.asPath)
     testLogging {
       events(TestLogEvent.PASSED, TestLogEvent.SKIPPED, TestLogEvent.FAILED,
         TestLogEvent.STANDARD_OUT, TestLogEvent.STANDARD_ERROR)
